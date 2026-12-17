@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -29,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -187,6 +190,84 @@ private fun ChatDialogScreen(
     var messages by remember(chat.id) { mutableStateOf<List<Message>>(emptyList()) }
     var errorMessage by remember { mutableStateOf("") }
     val messageScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var safety by remember(chat.id) { mutableStateOf<ChatSafety?>(null) }
+    var safetyError by remember(chat.id) { mutableStateOf("") }
+    var safetyBusy by remember(chat.id) { mutableStateOf(false) }
+    var confirmBlock by remember(chat.id) { mutableStateOf<Boolean?>(null) }
+    var showingReport by remember(chat.id) { mutableStateOf(false) }
+    var reportMessageId by remember(chat.id) { mutableStateOf<String?>(null) }
+    var reportReason by remember(chat.id) { mutableStateOf("") }
+    var reportFeedback by remember(chat.id) { mutableStateOf("") }
+    var reportBusy by remember(chat.id) { mutableStateOf(false) }
+
+    suspend fun reloadSafety() {
+        val (result, error) = userStore.loadChatSafety(chat.id)
+        safety = result
+        safetyError = error
+    }
+
+    fun openReport(messageId: String?) {
+        reportMessageId = messageId
+        reportReason = ""
+        reportFeedback = ""
+        showingReport = true
+    }
+
+    if (showingReport) {
+        AlertDialog(
+            onDismissRequest = { if (!reportBusy) showingReport = false },
+            title = { Text(if (reportMessageId == null) "Жалоба на собеседника" else "Жалоба на сообщение") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = reportReason,
+                        onValueChange = { reportReason = it.take(500) },
+                        label = { Text("Причина жалобы") },
+                        enabled = !reportBusy
+                    )
+                    if (reportFeedback.isNotEmpty()) Text(reportFeedback, color = Color.Red)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !reportBusy && reportReason.isNotBlank(), onClick = {
+                    reportBusy = true
+                    scope.launch {
+                        val (_, error) = userStore.reportChat(chat.id, reportMessageId, reportReason.trim())
+                        reportBusy = false
+                        reportFeedback = error.ifEmpty { "Жалоба отправлена" }
+                        if (error.isEmpty()) showingReport = false
+                    }
+                }) { Text("Отправить") }
+            },
+            dismissButton = {
+                TextButton(enabled = !reportBusy, onClick = { showingReport = false }) { Text("Отмена") }
+            }
+        )
+    }
+
+    confirmBlock?.let { blocking ->
+        AlertDialog(
+            onDismissRequest = { if (!safetyBusy) confirmBlock = null },
+            title = { Text(if (blocking) "Заблокировать собеседника?" else "Разблокировать собеседника?") },
+            text = { if (blocking) Text("Вы не сможете отправлять друг другу новые сообщения.") },
+            confirmButton = {
+                TextButton(enabled = !safetyBusy, onClick = {
+                    safetyBusy = true
+                    scope.launch {
+                        val (result, error) = userStore.setChatBlocked(chat.id, blocking)
+                        if (result != null) safety = result
+                        safetyError = error
+                        safetyBusy = false
+                        confirmBlock = null
+                    }
+                }) { Text(if (blocking) "Заблокировать" else "Разблокировать") }
+            },
+            dismissButton = {
+                TextButton(enabled = !safetyBusy, onClick = { confirmBlock = null }) { Text("Отмена") }
+            }
+        )
+    }
 
     suspend fun reloadMessages() {
         userStore.loadMessages(chat.id) { result, error ->
@@ -198,12 +279,14 @@ private fun ChatDialogScreen(
     }
 
     LaunchedEffect(chat.id) {
+        launch { reloadSafety() }
         reloadMessages()
         if (userStore.accessToken.isNotBlank()) {
             chatUpdates(userStore.accessToken, chat.id).collect {
                 reloadMessages()
             }
         }
+
     }
 
     LaunchedEffect(chat.id, messages.size, messages.lastOrNull()?.id) {
@@ -227,6 +310,16 @@ private fun ChatDialogScreen(
             Text(chat.listingTitle, color = Color(0xFF14213D), fontWeight = FontWeight.Bold)
         }
 
+        Row(Modifier.fillMaxWidth().background(Color.White), horizontalArrangement = Arrangement.Center) {
+            TextButton(onClick = { openReport(null) }) { Text("Пожаловаться") }
+            val chatSafety = safety
+            if (chatSafety != null) {
+                TextButton(enabled = !safetyBusy, onClick = { confirmBlock = !chatSafety.blockedByMe }) {
+                    Text(if (chatSafety.blockedByMe) "Разблокировать" else "Заблокировать")
+                }
+            }
+        }
+
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(messageScroll, reverseScrolling = true).padding(16.dp),
@@ -238,9 +331,23 @@ private fun ChatDialogScreen(
             }
 
             messages.forEach { message ->
-                MessageBubble(message, message.senderId == currentUser?.id)
+                val isMine = message.senderId == currentUser?.id
+                MessageBubble(message, isMine)
+                if (!isMine) {
+                    TextButton(onClick = { openReport(message.id) }) { Text("Пожаловаться на сообщение", fontSize = 12.sp) }
+                }
                 Spacer(Modifier.height(10.dp))
             }
+        }
+
+        if (!showingReport && reportFeedback.isNotEmpty()) {
+            Text(reportFeedback, modifier = Modifier.padding(horizontal = 12.dp))
+        }
+        if (safetyError.isNotEmpty()) {
+            Text(safetyError, color = Color.Red, modifier = Modifier.padding(horizontal = 12.dp))
+            TextButton(onClick = { scope.launch { reloadSafety() } }) { Text("Повторить") }
+        } else if (safety?.canSend == false) {
+            Text("Отправка сообщений ограничена", modifier = Modifier.padding(horizontal = 12.dp))
         }
 
         Row(
@@ -252,15 +359,18 @@ private fun ChatDialogScreen(
                 onValueChange = { messageText = it },
                 placeholder = { Text("Сообщение...") },
                 modifier = Modifier.weight(1f),
+                enabled = safety?.canSend == true && !safetyBusy,
                 singleLine = true
             )
             Spacer(Modifier.width(8.dp))
             Button(
+                enabled = safety?.canSend == true && !safetyBusy && messageText.isNotBlank(),
                 onClick = {
                     if (messageText.isNotBlank()) {
                         val text = messageText.trim()
                         userStore.sendMessage(chat.id, text) { newMessage, error ->
                             errorMessage = error
+                            if (newMessage == null) scope.launch { reloadSafety() }
                             if (newMessage != null) {
                                 messages = (messages + newMessage).distinctBy { it.id }
                                 messageText = ""

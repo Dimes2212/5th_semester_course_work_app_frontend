@@ -1,0 +1,199 @@
+openapi: 3.0.3
+info:
+  title: CampusLost — дополнение к API для модерации и документов
+  version: 1.0.0
+  description: |
+    Контракт для подключения новых экранов Android. Серверный код и миграции нужно реализовать отдельно.
+    Требования RuStore: https://www.rustore.ru/help/developers/publishing-and-verifying-apps/requirement-apps
+    Существующие маршруты объявлений, жалоб на объявления и удаления аккаунта сохраняются.
+    Все идентификаторы — UUID. Дата и время — UTC RFC 3339.
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/legal:
+    get:
+      security: []
+      summary: Получить публичные ссылки на документы и контакт поддержки
+      description: |
+        Публикуйте конфигурацию только после публикации обоих документов. Ссылки HTTPS открываются без регистрации.
+        Политика на русском языке включает ответственного и его контакт, категории данных и цели,
+        фактические сроки хранения, порядок удаления, получателей и используемые хранилища.
+        Согласие — отдельный документ с собственной версией. Не подменяйте документ по ссылке на старую версию.
+        При недоступной конфигурации верните 503. В карточку RuStore внесите privacy_url и действующий контакт.
+      responses:
+        '200':
+          description: Активные документы и контакт
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [privacy_url, consent_url, consent_version, support_email]
+                properties:
+                  privacy_url: { type: string, format: uri }
+                  consent_url: { type: string, format: uri }
+                  consent_version: { type: string, example: '2026-12-17.1' }
+                  support_email: { type: string, format: email, example: dmitrijradulov6650@gmail.com }
+        '503': { description: Документы не опубликованы }
+  /api/v1/auth/register:
+    post:
+      security: []
+      summary: Дополнение к существующей регистрации
+      description: |
+        Android отправляет consent_version только после отдельного явного выбора пользователя.
+        Сервер принимает только текущую опубликованную версию. При её смене вернуть 409
+        {"error":"consent_version_mismatch"} без создания аккаунта.
+        Отсутствие согласия — 400 {"error":"consent_required"}.
+        Сохранить user_id, версию согласия и время по серверу в одной транзакции с созданием пользователя.
+        Для ранее зарегистрированных пользователей отдельно определить применимое основание
+        обработки или предусмотреть получение согласия. Не создавать задним числом записи о согласии.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name, email, password, password_confirmation, consent_version]
+              properties:
+                full_name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+                password_confirmation: { type: string, format: password }
+                device_name: { type: string }
+                consent_version: { type: string }
+      responses:
+        '201': { description: Существующий AuthResponse }
+        '400': { description: Невалидная форма или нет согласия }
+        '409': { description: Версия согласия устарела или почта уже занята }
+  /api/v1/conversations/{id}/safety:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      summary: Получить состояние личной блокировки для участника
+      responses:
+        '200': { $ref: '#/components/responses/Safety' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/conversations/{id}/block:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      summary: Заблокировать собеседника для текущего пользователя
+      description: |
+        Определяйте собеседника по участникам на сервере. Храните направленную пару blocker_id и blocked_user_id.
+        Блок действует между этой парой во всех диалогах и идемпотентен.
+        История и кнопка жалобы остаются доступны. Пока блок есть хотя бы в одном направлении,
+        существующий POST сообщений и создание диалога между ними должны возвращать 403
+        {"error":"conversation_blocked"}, включая вызовы из старых клиентов.
+        Проверка и запись нового сообщения должны быть согласованы транзакционно с изменением блока.
+      responses:
+        '200': { $ref: '#/components/responses/Safety' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Снять только собственную блокировку
+      description: Удаляет только блок, выставленный текущим пользователем. Повторный вызов безопасен.
+      responses:
+        '200': { $ref: '#/components/responses/Safety' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/conversations/{id}/reports:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      summary: Пожаловаться на сообщение или собеседника
+      description: |
+        JWT обязателен. Вычисляйте reporter_id и target_user_id на сервере.
+        При отсутствии message_id жалоба относится к собеседнику. Если ID указан,
+        проверьте принадлежность сообщения диалогу и что его отправил собеседник.
+        В админку передавайте только относящееся к жалобе сообщение, без выгрузки всей переписки.
+        Повтор той же жалобы от этого пользователя по той же цели в рамках диалога
+        не создаёт дубликат открытой жалобы и возвращает 204.
+        Примените лимит подачи жалоб. Доступ сохраняется при личной блокировке.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                message_id: { type: string, format: uuid, nullable: true }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '204': { description: Жалоба принята }
+        '400': { description: Некорректная цель или причина }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { description: Превышен лимит жалоб }
+  /api/v1/admin/reports:
+    get:
+      summary: Получить до 50 необработанных жалоб на чат
+      description: Только admin. Возвращать старые жалобы первыми, пустую очередь как [].
+      responses:
+        '200':
+          description: Очередь
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ModerationReport' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Требуется роль admin }
+  /api/v1/admin/reports/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      summary: Принять и записать решение по жалобе
+      description: |
+        Только admin. Атомарно применить действие и закрыть жалобу.
+        Сохранить модератора, решение и время. Конкурентное повторное решение вернуть с 409.
+        remove_message доступен только для жалобы на сообщение. В истории, превью чата
+        и последующих событиях заменять его текст на «Сообщение удалено модератором»,
+        сохраняя ID и дату. Открытый чат увидит замену при перечитывании истории.
+        block_user переиспользует существующую глобальную блокировку и отзыв сессий.
+        Удаление аккаунта и обезличивание должны учитывать данные, сохранённые в жалобах.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [dismiss, remove_message, block_user] }
+      responses:
+        '204': { description: Решение применено }
+        '400': { description: Действие невозможно для этой жалобы }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Требуется роль admin }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Жалоба уже обработана }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    Id: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Unauthorized: { description: Нет активной сессии }
+    NotFound: { description: Объект не найден или недоступен этому пользователю }
+    Safety:
+      description: Возможность отправки сообщений для текущего пользователя
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [blocked_by_me, can_send]
+            properties:
+              blocked_by_me: { type: boolean }
+              can_send: { type: boolean }
+  schemas:
+    ModerationReport:
+      type: object
+      required: [id, kind, reason, target_user_id]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [user, message] }
+        reason: { type: string }
+        excerpt: { type: string, nullable: true }
+        target_user_id: { type: string, format: uuid }
+        target_user_name: { type: string, nullable: true }

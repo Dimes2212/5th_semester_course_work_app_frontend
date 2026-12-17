@@ -74,6 +74,12 @@ class UserStore : ViewModel() {
             if (serverError.contains("invalid_credentials")) {
                 return "Неверная почта или пароль"
             }
+            if (serverError.contains("conversation_blocked")) {
+                return "Отправка сообщений в этот чат ограничена"
+            }
+            if (serverError.contains("consent_version_mismatch")) {
+                return "Текст согласия обновился. Откройте его заново."
+            }
         }
 
         return "Сервер отклонил запрос"
@@ -84,12 +90,13 @@ class UserStore : ViewModel() {
         email: String,
         password: String,
         repeatedPassword: String,
+        consentVersion: String,
         onResult: (String) -> Unit
     ) {
         viewModelScope.launch {
             try {
                 val response = ApiClient.api.register(
-                    RegisterRequest(name.trim(), email.trim(), password, repeatedPassword)
+                    RegisterRequest(name.trim(), email.trim(), password, repeatedPassword, consentVersion = consentVersion)
                 )
                 saveLoginData(response)
                 onResult("Регистрация выполнена")
@@ -264,6 +271,35 @@ class UserStore : ViewModel() {
             } catch (error: Exception) {
                 onResult(emptyList(), errorText(error))
             }
+        }
+    }
+
+    suspend fun loadLegalDocuments() = request { ApiClient.api.getLegalDocuments() }
+
+    suspend fun loadChatSafety(id: String) = request { ApiClient.api.getChatSafety(token(), id) }
+
+    suspend fun setChatBlocked(id: String, blocked: Boolean) = request {
+        if (blocked) ApiClient.api.blockChatUser(token(), id)
+        else ApiClient.api.unblockChatUser(token(), id)
+    }
+
+    suspend fun reportChat(id: String, messageId: String?, reason: String) = request {
+        ApiClient.api.reportChat(token(), id, ChatReportRequest(messageId, reason))
+    }
+
+    suspend fun loadModerationReports() = request { ApiClient.api.getModerationReports(token()) }
+
+    suspend fun decideModerationReport(id: String, action: String) = request {
+        ApiClient.api.decideModerationReport(token(), id, ModerationDecision(action))
+    }
+
+    private suspend fun <T> request(block: suspend () -> T): Pair<T?, String> {
+        return try {
+            block() to ""
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null to errorText(error)
         }
     }
 

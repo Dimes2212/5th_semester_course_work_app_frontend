@@ -22,8 +22,37 @@ data class RegisterRequest(
     val email: String,
     val password: String,
     @SerializedName("password_confirmation") val repeatedPassword: String,
-    @SerializedName("device_name") val deviceName: String = "Android"
+    @SerializedName("device_name") val deviceName: String = "Android",
+    @SerializedName("consent_version") val consentVersion: String
 )
+
+data class LegalDocuments(
+    @SerializedName("privacy_url") val privacyUrl: String,
+    @SerializedName("consent_url") val consentUrl: String,
+    @SerializedName("consent_version") val consentVersion: String,
+    @SerializedName("support_email") val supportEmail: String
+)
+
+data class ChatSafety(
+    @SerializedName("blocked_by_me") val blockedByMe: Boolean,
+    @SerializedName("can_send") val canSend: Boolean
+)
+
+data class ChatReportRequest(
+    @SerializedName("message_id") val messageId: String?,
+    val reason: String
+)
+
+data class ModerationReport(
+    val id: String,
+    val kind: String,
+    val reason: String,
+    val excerpt: String? = null,
+    @SerializedName("target_user_id") val targetUserId: String,
+    @SerializedName("target_user_name") val targetUserName: String? = null
+)
+
+data class ModerationDecision(val action: String)
 
 data class LoginRequest(
     val email: String,
@@ -113,6 +142,9 @@ data class Message(
 )
 
 interface ApiService {
+    @GET("api/v1/legal")
+    suspend fun getLegalDocuments(): LegalDocuments
+
     @POST("api/v1/auth/register")
     suspend fun register(@Body request: RegisterRequest): AuthResponse
 
@@ -228,6 +260,32 @@ interface ApiService {
         @Path("id") conversationId: String,
         @Body request: MessageRequest
     ): Message
+
+    @GET("api/v1/conversations/{id}/safety")
+    suspend fun getChatSafety(@Header("Authorization") token: String, @Path("id") id: String): ChatSafety
+
+    @PUT("api/v1/conversations/{id}/block")
+    suspend fun blockChatUser(@Header("Authorization") token: String, @Path("id") id: String): ChatSafety
+
+    @DELETE("api/v1/conversations/{id}/block")
+    suspend fun unblockChatUser(@Header("Authorization") token: String, @Path("id") id: String): ChatSafety
+
+    @POST("api/v1/conversations/{id}/reports")
+    suspend fun reportChat(
+        @Header("Authorization") token: String,
+        @Path("id") id: String,
+        @Body request: ChatReportRequest
+    )
+
+    @GET("api/v1/admin/reports")
+    suspend fun getModerationReports(@Header("Authorization") token: String): List<ModerationReport>
+
+    @PATCH("api/v1/admin/reports/{id}")
+    suspend fun decideModerationReport(
+        @Header("Authorization") token: String,
+        @Path("id") id: String,
+        @Body decision: ModerationDecision
+    )
 
     @GET("api/v1/admin/users")
     suspend fun getAdminUsers(@Header("Authorization") token: String): List<User>

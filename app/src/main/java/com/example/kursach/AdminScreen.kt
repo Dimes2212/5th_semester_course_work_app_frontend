@@ -75,6 +75,12 @@ fun AdminScreen(userStore: UserStore, onLogoutClick: () -> Unit) {
                         { Icon(painterResource(R.drawable.ic_catalog), "Объявления") },
                         label = { Text("Объявления") }
                     )
+                    NavigationBarItem(
+                        selectedTab == 2,
+                        { selectedTab = 2 },
+                        { Icon(painterResource(R.drawable.ic_catalog), null) },
+                        label = { Text("Жалобы") }
+                    )
                 }
             }
         }
@@ -110,8 +116,10 @@ fun AdminScreen(userStore: UserStore, onLogoutClick: () -> Unit) {
 
             if (selectedTab == 0) {
                 AdminUsersContent(userStore, Modifier.weight(1f))
-            } else {
+            } else if (selectedTab == 1) {
                 AdminListingsContent(userStore, Modifier.weight(1f))
+            } else {
+                ModerationReportsScreen(userStore, Modifier.weight(1f))
             }
         }
     }
