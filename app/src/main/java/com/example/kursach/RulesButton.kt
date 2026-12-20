@@ -14,9 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 
-private const val RulesUrl = "https://github.com/Dimes2212/campuslost-rules"
 internal const val ModerationEmail = "dmitrijradulov6650@gmail.com"
 
 @Composable
@@ -29,7 +27,6 @@ internal fun RulesButton() {
 
     if (showRules) {
         val context = LocalContext.current
-        val uriHandler = LocalUriHandler.current
         val rules = remember(context) {
             context.assets.open("campuslost-rules.txt").bufferedReader().use { it.readText().trim() }
         }
@@ -45,11 +42,6 @@ internal fun RulesButton() {
             confirmButton = {
                 TextButton(onClick = { showRules = false }) {
                     Text("Закрыть")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { uriHandler.openUri(RulesUrl) }) {
-                    Text("Правила онлайн")
                 }
             }
         )

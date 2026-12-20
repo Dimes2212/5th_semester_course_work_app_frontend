@@ -274,8 +274,6 @@ class UserStore : ViewModel() {
         }
     }
 
-    suspend fun loadLegalDocuments() = request { ApiClient.api.getLegalDocuments() }
-
     suspend fun loadChatSafety(id: String) = request { ApiClient.api.getChatSafety(token(), id) }
 
     suspend fun setChatBlocked(id: String, blocked: Boolean) = request {

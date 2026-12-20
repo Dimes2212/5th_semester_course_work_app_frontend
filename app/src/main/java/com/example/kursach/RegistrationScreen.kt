@@ -20,7 +20,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,20 +50,7 @@ fun RegistrationScreen(
     var repeatedPassword by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
-    var legal by remember { mutableStateOf<LegalDocuments?>(null) }
-    var legalError by remember { mutableStateOf("") }
-    var legalReload by remember { mutableStateOf(0) }
     var consentAccepted by remember { mutableStateOf(false) }
-
-    LaunchedEffect(legalReload) {
-        consentAccepted = false
-        legalError = ""
-        val (documents, error) = userStore.loadLegalDocuments()
-        legal = documents?.takeIf { it.isReady() }
-        if (legal == null) {
-            legalError = error.ifEmpty { "Документы регистрации пока недоступны" }
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -145,28 +131,9 @@ fun RegistrationScreen(
 
         Spacer(modifier = Modifier.height(28.dp))
 
-        val documents = legal
-        if (documents != null) {
-            LegalLink("Политика конфиденциальности", documents.privacyUrl)
-            LegalLink("Текст согласия на обработку данных", documents.consentUrl)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = consentAccepted,
-                    onCheckedChange = { consentAccepted = it },
-                    enabled = !isLoading
-                )
-                Text("Даю согласие на обработку персональных данных")
-            }
-        } else {
-            Text(legalError.ifEmpty { "Загружаем документы регистрации…" })
-            if (legalError.isNotEmpty()) {
-                TextButton(onClick = { legalReload++ }) { Text("Повторить") }
-            }
-        }
-
         Button(
             onClick = {
-                val version = legal?.consentVersion ?: return@Button
+                val version = LocalConsentVersion
                 if (!consentAccepted) return@Button
                 message = checkRegistrationData(
                     name,
@@ -186,12 +153,13 @@ fun RegistrationScreen(
                         if (result == "Регистрация выполнена") {
                             onRegistrationSuccess()
                         } else if (result == "Текст согласия обновился. Откройте его заново.") {
-                            legalReload++
+                            consentAccepted = false
+                            message = "Обновите приложение для принятия новой версии согласия."
                         }
                     }
                 }
             },
-            enabled = !isLoading && documents != null && consentAccepted,
+            enabled = !isLoading && consentAccepted,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
@@ -201,7 +169,11 @@ fun RegistrationScreen(
             Text(if (isLoading) "Регистрация..." else "Зарегистрироваться")
         }
 
-        RulesButton()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = consentAccepted, onCheckedChange = { consentAccepted = it }, enabled = !isLoading)
+            LocalLegalInline("Даю согласие на обработку персональных данных", "personal_data_consent.txt")
+        }
+        LegalNotice()
 
         if (message.isNotEmpty()) {
             Spacer(modifier = Modifier.height(16.dp))

@@ -57,17 +57,6 @@ fun ProfileScreen(
     var confirmAccountDeletion by remember { mutableStateOf(false) }
     var deletingAccount by remember { mutableStateOf(false) }
     var accountDeletionError by remember { mutableStateOf("") }
-    var legal by remember { mutableStateOf<LegalDocuments?>(null) }
-    var legalError by remember { mutableStateOf("") }
-    var legalReload by remember { mutableStateOf(0) }
-
-    LaunchedEffect(legalReload) {
-        legalError = ""
-        val (documents, error) = userStore.loadLegalDocuments()
-        legal = documents?.takeIf { it.isReady() }
-        if (legal == null) legalError = error.ifEmpty { "Документы пока недоступны" }
-    }
-
     if (confirmAccountDeletion) {
         AlertDialog(
             onDismissRequest = { if (!deletingAccount) confirmAccountDeletion = false },
@@ -192,16 +181,10 @@ fun ProfileScreen(
                 ) {
                     Text("Удалить аккаунт", color = Color(0xFFD64545))
                 }
-                RulesButton()
-                legal?.let { documents ->
-                    LegalLink("Политика конфиденциальности", documents.privacyUrl)
-                    LegalLink("Текст согласия", documents.consentUrl)
-                }
+                LocalLegalInline("Правила CampusLost", "campuslost-rules.txt")
+                LocalLegalInline("Политика конфиденциальности", "privacy_policy.txt")
+                LocalLegalInline("Текст согласия", "personal_data_consent.txt")
                 LegalLink("Написать модератору", "mailto:$ModerationEmail")
-                if (legalError.isNotEmpty()) {
-                    Text(legalError, color = Color.Red)
-                    TextButton(onClick = { legalReload++ }) { Text("Обновить документы") }
-                }
                 if (accountDeletionError.isNotEmpty()) {
                     Text(accountDeletionError, color = Color.Red)
                 }

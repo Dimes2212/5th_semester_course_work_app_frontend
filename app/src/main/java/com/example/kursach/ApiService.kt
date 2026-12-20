@@ -26,13 +26,6 @@ data class RegisterRequest(
     @SerializedName("consent_version") val consentVersion: String
 )
 
-data class LegalDocuments(
-    @SerializedName("privacy_url") val privacyUrl: String,
-    @SerializedName("consent_url") val consentUrl: String,
-    @SerializedName("consent_version") val consentVersion: String,
-    @SerializedName("support_email") val supportEmail: String
-)
-
 data class ChatSafety(
     @SerializedName("blocked_by_me") val blockedByMe: Boolean,
     @SerializedName("can_send") val canSend: Boolean
@@ -142,9 +135,6 @@ data class Message(
 )
 
 interface ApiService {
-    @GET("api/v1/legal")
-    suspend fun getLegalDocuments(): LegalDocuments
-
     @POST("api/v1/auth/register")
     suspend fun register(@Body request: RegisterRequest): AuthResponse
 
